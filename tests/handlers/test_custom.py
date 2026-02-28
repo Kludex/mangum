@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from mangum import Mangum
-from mangum.types import LambdaConfig, LambdaContext, LambdaEvent, Receive, Response, Scope, Send
+from mangum.protocols import HTTPCycle
+from mangum.types import ASGI, Cycle, LambdaConfig, LambdaContext, LambdaEvent, Receive, Response, Scope, Send
 from tests.context import MockLambdaContext
 
 CONTEXT = MockLambdaContext()
@@ -20,6 +21,10 @@ class CustomHandler:
         self.event = event
         self.context = context
         self.config = config
+
+    @property
+    def cycle_cls(self) -> type[Cycle]:
+        return HTTPCycle
 
     @property
     def body(self) -> bytes:
@@ -47,6 +52,19 @@ class CustomHandler:
 
     def __call__(self, response: Response) -> dict[str, Any]:
         return {"statusCode": response["status"], "headers": {}, "body": response["body"].decode()}
+
+
+class UppercaseCycle(HTTPCycle):
+    def __call__(self, app: ASGI) -> Response:
+        response = super().__call__(app)
+        response["body"] = response["body"].upper()
+        return response
+
+
+class CustomCycleHandler(CustomHandler):
+    @property
+    def cycle_cls(self) -> type[Cycle]:
+        return UppercaseCycle
 
 
 def test_custom_handler() -> None:
@@ -83,3 +101,14 @@ def test_custom_handler_scope() -> None:
         "server": ("mangum", 8080),
         "type": "http",
     }
+
+
+def test_custom_handler_with_custom_cycle_cls() -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"Hello!"})
+
+    handler = Mangum(app, lifespan="off", custom_handlers=[CustomCycleHandler])
+    response = handler({"my-custom-key": 1}, CONTEXT)
+
+    assert response == {"statusCode": 200, "headers": {}, "body": "HELLO!"}
