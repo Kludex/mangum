@@ -93,8 +93,7 @@ A custom handler must implement the following interface:
 
 ```python
 from mangum import Mangum
-from mangum.protocols import HTTPCycle
-from mangum.types import Cycle, LambdaConfig, LambdaContext, LambdaEvent, Response, Scope
+from mangum.types import LambdaConfig, LambdaContext, LambdaEvent, Response, Scope
 
 
 class MyCustomHandler:
@@ -107,11 +106,6 @@ class MyCustomHandler:
         self.event = event
         self.context = context
         self.config = config
-
-    @property
-    def cycle_cls(self) -> type[Cycle]:
-        """Return the cycle class to use for request/response processing."""
-        return HTTPCycle
 
     @property
     def body(self) -> bytes:
@@ -154,7 +148,9 @@ Custom handlers are checked **before** the built-in handlers, so they take prior
 
 ### Custom Protocol Cycle
 
-The `cycle_cls` property allows you to specify a custom request/response cycle class. This is useful for implementing custom protocols or adding middleware-like behavior at the cycle level.
+A custom handler can optionally define a `cycle_cls` property to specify a custom request/response cycle class. This is useful for implementing custom protocols or adding middleware-like behavior at the cycle level. Handlers without a `cycle_cls` property use `HTTPCycle`.
+
+A cycle class is instantiated with the ASGI scope and the request body, then called with the ASGI application and must return a `Response`. Subclassing `HTTPCycle` is the simplest way to build one:
 
 ```python
 from mangum.protocols import HTTPCycle

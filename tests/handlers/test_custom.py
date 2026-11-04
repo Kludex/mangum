@@ -23,10 +23,6 @@ class CustomHandler:
         self.config = config
 
     @property
-    def cycle_cls(self) -> type[Cycle]:
-        return HTTPCycle
-
-    @property
     def body(self) -> bytes:
         return b"My request body"
 
@@ -54,9 +50,12 @@ class CustomHandler:
         return {"statusCode": response["status"], "headers": {}, "body": response["body"].decode()}
 
 
-class UppercaseCycle(HTTPCycle):
+class UppercaseCycle:
+    def __init__(self, scope: Scope, body: bytes) -> None:
+        self.http_cycle = HTTPCycle(scope, body)
+
     def __call__(self, app: ASGI) -> Response:
-        response = super().__call__(app)
+        response = self.http_cycle(app)
         response["body"] = response["body"].upper()
         return response
 
