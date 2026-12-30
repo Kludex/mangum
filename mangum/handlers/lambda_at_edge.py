@@ -10,6 +10,48 @@ from mangum.handlers.utils import (
 )
 from mangum.types import LambdaConfig, LambdaContext, LambdaEvent, Response, Scope
 
+# AWS CloudFront read-only headers per Lambda@Edge event type:
+# https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-function-restrictions-all.html#function-restrictions-read-only-headers
+READ_ONLY_HEADERS: dict[str, frozenset[str]] = {
+    "viewer-request": frozenset(
+        {
+            "cdn-loop",
+            "content-length",
+            "host",
+            "transfer-encoding",
+            "via",
+        }
+    ),
+    "origin-request": frozenset(
+        {
+            "accept-encoding",
+            "cdn-loop",
+            "content-length",
+            "if-modified-since",
+            "if-none-match",
+            "if-range",
+            "if-unmodified-since",
+            "transfer-encoding",
+            "via",
+        }
+    ),
+    "origin-response": frozenset(
+        {
+            "transfer-encoding",
+            "via",
+        }
+    ),
+    "viewer-response": frozenset(
+        {
+            "content-encoding",
+            "content-length",
+            "transfer-encoding",
+            "via",
+            "warning",
+        }
+    ),
+}
+
 
 class LambdaAtEdge:
     @classmethod
@@ -77,10 +119,15 @@ class LambdaAtEdge:
             key.decode().lower(): [{"key": key.decode().lower(), "value": val.decode()}]
             for key, val in response["headers"]
         }
+        headers = handle_exclude_headers(finalized_headers, self.config)
+        event_type = self.event["Records"][0]["cf"].get("config", {}).get("eventType")
+        read_only_headers = READ_ONLY_HEADERS.get(event_type, frozenset())
+        if read_only_headers:
+            headers = {key: value for key, value in headers.items() if key not in read_only_headers}
 
         return {
             "status": response["status"],
-            "headers": handle_exclude_headers(finalized_headers, self.config),
+            "headers": headers,
             "body": response_body,
             "isBase64Encoded": is_base64_encoded,
         }

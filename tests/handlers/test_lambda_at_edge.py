@@ -362,3 +362,95 @@ def test_aws_lambda_at_edge_exclude_() -> None:
         "headers": {"content-type": [{"key": "content-type", "value": b"text/plain; charset=utf-8".decode()}]},
         "body": "Hello world",
     }
+
+
+@pytest.mark.parametrize(
+    ("event_type", "stripped_headers", "kept_headers"),
+    [
+        (
+            "viewer-request",
+            {"cdn-loop", "content-length", "host", "transfer-encoding", "via"},
+            {"accept-encoding", "content-encoding", "warning", "content-type"},
+        ),
+        (
+            "origin-request",
+            {
+                "accept-encoding",
+                "cdn-loop",
+                "content-length",
+                "if-modified-since",
+                "if-none-match",
+                "if-range",
+                "if-unmodified-since",
+                "transfer-encoding",
+                "via",
+            },
+            {"host", "content-encoding", "warning", "content-type"},
+        ),
+        (
+            "origin-response",
+            {"transfer-encoding", "via"},
+            {"content-length", "accept-encoding", "host", "content-encoding", "warning", "content-type"},
+        ),
+        (
+            "viewer-response",
+            {"content-encoding", "content-length", "transfer-encoding", "via", "warning"},
+            {"accept-encoding", "host", "content-type"},
+        ),
+    ],
+)
+def test_aws_lambda_at_edge_strips_read_only_headers(
+    event_type: str, stripped_headers: set[str], kept_headers: set[str]
+) -> None:
+    response_headers = [
+        [b"content-type", b"text/plain; charset=utf-8"],
+        [b"content-length", b"11"],
+        [b"content-encoding", b"gzip"],
+        [b"accept-encoding", b"gzip"],
+        [b"cdn-loop", b"cloudfront"],
+        [b"host", b"example.com"],
+        [b"if-modified-since", b"Wed, 21 Oct 2015 07:28:00 GMT"],
+        [b"if-none-match", b'"abc"'],
+        [b"if-range", b'"abc"'],
+        [b"if-unmodified-since", b"Wed, 21 Oct 2015 07:28:00 GMT"],
+        [b"transfer-encoding", b"chunked"],
+        [b"via", b"2.0 example.cloudfront.net (CloudFront)"],
+        [b"warning", b'199 - "misc"'],
+    ]
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": response_headers})
+        await send({"type": "http.response.body", "body": b"Hello world"})
+
+    event = mock_lambda_at_edge_event("GET", "/test", {}, None, False)
+    event["Records"][0]["cf"]["config"]["eventType"] = event_type
+    user_exclude = ["x-custom-header"]
+
+    handler = Mangum(app, lifespan="off", exclude_headers=user_exclude)
+    response = handler(event, CONTEXT)
+
+    returned = set(response["headers"].keys())
+    assert returned.isdisjoint(stripped_headers)
+    assert kept_headers.issubset(returned)
+    assert user_exclude == ["x-custom-header"]
+
+
+def test_aws_lambda_at_edge_unknown_event_type_preserves_headers() -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    [b"content-type", b"text/plain; charset=utf-8"],
+                    [b"content-length", b"11"],
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"Hello world"})
+
+    event = mock_lambda_at_edge_event("GET", "/test", {}, None, False)
+    event["Records"][0]["cf"]["config"]["eventType"] = "unknown-event"
+
+    response = Mangum(app, lifespan="off")(event, CONTEXT)
+    assert "content-length" in response["headers"]
